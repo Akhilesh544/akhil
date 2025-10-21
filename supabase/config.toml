@@ -1,0 +1,4 @@
+project_id = "ldiybxlglgwhlqwwwayc"
+
+[functions.fetch-geo-data]
+verify_jwt = false
