@@ -31,7 +31,7 @@ public class PerplexityService {
             request.setHeader("Authorization", "Bearer " + apiKey);
 
             ObjectNode requestBody = objectMapper.createObjectNode();
-            requestBody.put("model", "mistral-7b-instruct");
+            requestBody.put("model", "sonar");
             ObjectNode message = objectMapper.createObjectNode();
             message.put("role", "user");
             message.put("content", prompt);
@@ -41,8 +41,14 @@ public class PerplexityService {
 
             HttpResponse response = httpClient.execute(request);
             String responseBody = EntityUtils.toString(response.getEntity());
+            log.info("API Response: " + responseBody);
+            log.info("Request Body: " + requestBody.toString());
+            log.info("Response Status: " + response.getStatusLine().getStatusCode());
 
             JsonNode jsonResponse = objectMapper.readTree(responseBody);
+            if (jsonResponse.has("error")) {
+                throw new RuntimeException("API Error: " + jsonResponse.path("error").path("message").asText());
+            }
             return jsonResponse
                     .path("choices")
                     .path(0)
@@ -50,7 +56,7 @@ public class PerplexityService {
                     .path("content")
                     .asText();
         } catch (Exception e) {
-            log.error("Error calling Gemini API: {}", e.getMessage(), e);
+            log.error("Error calling Perplexity API: {}", e.getMessage(), e);
             return "I apologize, but I encountered an error while processing your request. Please check your API key and try again.";
         }
     }

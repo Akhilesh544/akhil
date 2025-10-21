@@ -2,9 +2,11 @@ com\example\server\controller\ChatController.class
 com\example\server\dto\ChatRequest$Message.class
 com\example\server\dto\EnergyRecommendationRequest.class
 com\example\server\dto\ChatResponse.class
+com\example\server\controller\EnergyRecommendationController.class
 com\example\server\dto\ChatResponse$Choice.class
 com\example\server\ServerApplication.class
 com\example\server\dto\EnergyRecommendationResponse.class
 com\example\server\dto\ChatResponse$Message.class
+com\example\server\service\PerplexityService.class
 com\example\server\dto\ChatRequest.class
 com\example\server\dto\Message.class

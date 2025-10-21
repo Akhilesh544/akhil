@@ -37,6 +37,7 @@ public class EnergyRecommendationController {
         try {
             JsonNode jsonNode = objectMapper.valueToTree(request);
             String location = jsonNode.get("location").asText();
+            log.info("Processing request for location: " + location);
 
             String prompt = "You are a geo-data expert specializing in renewable energy analysis. " +
                 "Given a location, you provide accurate estimates of:\n" +
@@ -58,20 +59,27 @@ public class EnergyRecommendationController {
                 "Location: " + location;
 
             String response = perplexityService.generateContent(prompt);
+            log.info("Raw API response: " + response);
 
             // Extract JSON from response
             int start = response.indexOf('{');
             int end = response.lastIndexOf('}') + 1;
             if (start >= 0 && end > start) {
                 String jsonStr = response.substring(start, end);
+                log.info("Extracted JSON response: " + jsonStr);
                 JsonNode geoData = objectMapper.readTree(jsonStr);
                 return objectMapper.createObjectNode().set("geoData", geoData);
             } else {
-                throw new RuntimeException("Invalid JSON response from Gemini");
+                log.error("Invalid JSON response: " + response);
+                throw new RuntimeException("Invalid JSON response from API");
             }
         } catch (Exception e) {
             log.error("Error fetching geo data", e);
-            return objectMapper.createObjectNode().put("error", "Failed to fetch geo data");
+            JsonNode error = objectMapper.createObjectNode()
+                .put("message", e.getMessage())
+                .put("type", e.getClass().getSimpleName());
+            return objectMapper.createObjectNode()
+                .set("error", error);
         }
     }
 
