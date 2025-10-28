@@ -79,9 +79,11 @@ export const EnergyRecommendationSystem = () => {
         throw new Error(text || `Request failed with status ${response.status}`);
       }
 
-      const { geoData } = await response.json();
+  const { geoData, analysis } = await response.json();
 
       if (geoData) {
+        // store optional AI analysis string if backend provided it
+        try { if (analysis) localStorage.setItem('geoAnalysis', analysis); } catch (e) {}
         setGeoData(geoData);
         // persist location and geoData so other parts of the app (chat) can use it
         try { localStorage.setItem('location', location); localStorage.setItem('geoData', JSON.stringify(geoData)); } catch(e) {}
@@ -259,9 +261,11 @@ export const EnergyRecommendationSystem = () => {
   };
 
   const handleAnalyze = async () => {
-    // Validate all required data is collected
-    if (!location || !usageType || !geoData.sunlightHours || !geoData.windSpeed || 
-        !geoData.rainfall || !geoData.subsidyRate || !geoData.gridCost) {
+    // Validate all required data is collected. Use Number.isFinite so 0 is accepted (subsidy can be 0).
+    const missing = !location || !usageType || !Number.isFinite(geoData.sunlightHours) || !Number.isFinite(geoData.windSpeed) ||
+      !Number.isFinite(geoData.rainfall) || !Number.isFinite(geoData.subsidyRate) || !Number.isFinite(geoData.gridCost);
+
+    if (missing) {
       toast({
         title: "Missing Information",
         description: "Please fill in all required geo-data fields",
@@ -272,19 +276,32 @@ export const EnergyRecommendationSystem = () => {
 
     setLoading(true);
     
-    // Simulate AI analysis processing
-    await new Promise(resolve => setTimeout(resolve, 2000));
-    
-    const rec = calculateRecommendation(geoData, usageType as UsageType);
-    
-    setRecommendation(rec);
-    setStep(4);
-    setLoading(false);
-    
-    toast({
-      title: "AI Analysis Complete",
-      description: `Recommended: ${rec.source.charAt(0).toUpperCase() + rec.source.slice(1)} Energy`,
-    });
+    // Call backend to get AI-generated recommendation (which will call local LM)
+    try {
+      const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8081';
+      const payload = { location, usageType, geoData };
+      const resp = await fetch(`${baseUrl}/api/energy-recommendation`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      if (!resp.ok) {
+        const text = await resp.text();
+        throw new Error(text || `Request failed with status ${resp.status}`);
+      }
+
+      const recJson = await resp.json();
+      // recJson is expected to be the AI-produced recommendation object
+      setRecommendation(recJson as EnergyRecommendation);
+      setStep(4);
+      toast({ title: "AI Analysis Complete", description: `Recommended: ${recJson.source}` });
+    } catch (err) {
+      console.error('Error requesting recommendation:', err);
+      toast({ title: 'Error', description: err instanceof Error ? err.message : String(err), variant: 'destructive' });
+    } finally {
+      setLoading(false);
+    }
   };
 
   const getEnergyIcon = (source: EnergySource) => {
@@ -463,15 +480,15 @@ export const EnergyRecommendationSystem = () => {
                       <Sun className="w-4 h-4 text-energy-solar" />
                       Average Sunlight Hours (per day)
                     </Label>
-                    <Input
+            <Input
                       id="sunlight"
                       type="number"
                       min="0"
                       max="24"
                       step="0.1"
                       placeholder="e.g., 7.5"
-                      value={geoData.sunlightHours || ""}
-                      onChange={(e) => setGeoData({...geoData, sunlightHours: parseFloat(e.target.value) || 0})}
+              value={geoData.sunlightHours ?? ""}
+              onChange={(e) => setGeoData({...geoData, sunlightHours: parseFloat(e.target.value) || 0})}
                       className="h-12"
                     />
                   </div>
@@ -487,7 +504,7 @@ export const EnergyRecommendationSystem = () => {
                       min="0"
                       step="0.1"
                       placeholder="e.g., 15.2"
-                      value={geoData.windSpeed || ""}
+                      value={geoData.windSpeed ?? ""}
                       onChange={(e) => setGeoData({...geoData, windSpeed: parseFloat(e.target.value) || 0})}
                       className="h-12"
                     />
@@ -503,7 +520,7 @@ export const EnergyRecommendationSystem = () => {
                       type="number"
                       min="0"
                       placeholder="e.g., 1200"
-                      value={geoData.rainfall || ""}
+                      value={geoData.rainfall ?? ""}
                       onChange={(e) => setGeoData({...geoData, rainfall: parseFloat(e.target.value) || 0})}
                       className="h-12"
                     />
@@ -521,7 +538,8 @@ export const EnergyRecommendationSystem = () => {
                       max="100"
                       step="1"
                       placeholder="e.g., 30"
-                      value={geoData.subsidyRate || ""}
+                      // allow 0 as a valid subsidy value (use nullish coalescing so 0 is displayed)
+                      value={geoData.subsidyRate ?? ""}
                       onChange={(e) => setGeoData({...geoData, subsidyRate: parseFloat(e.target.value) || 0})}
                       className="h-12"
                     />
@@ -538,7 +556,7 @@ export const EnergyRecommendationSystem = () => {
                       min="0"
                       step="0.1"
                       placeholder="e.g., 8.5"
-                      value={geoData.gridCost || ""}
+                      value={geoData.gridCost ?? ""}
                       onChange={(e) => setGeoData({...geoData, gridCost: parseFloat(e.target.value) || 0})}
                       className="h-12"
                     />
@@ -555,8 +573,9 @@ export const EnergyRecommendationSystem = () => {
                   </Button>
                   <Button 
                     onClick={handleAnalyze}
-                    disabled={loading || !geoData.sunlightHours || !geoData.windSpeed || 
-                             !geoData.rainfall || !geoData.subsidyRate || !geoData.gridCost}
+                    // Use Number.isFinite checks so subsidyRate === 0 is accepted
+                    disabled={loading || !Number.isFinite(geoData.sunlightHours) || !Number.isFinite(geoData.windSpeed) ||
+                             !Number.isFinite(geoData.rainfall) || !Number.isFinite(geoData.subsidyRate) || !Number.isFinite(geoData.gridCost)}
                     className="flex-1 h-12 bg-gradient-primary hover:shadow-glow transition-all duration-300"
                   >
                     {loading ? "Analyzing..." : "Run AI Analysis"}

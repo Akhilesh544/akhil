@@ -1,22 +1,27 @@
 package com.example.server.controller;
 
-import org.springframework.web.bind.annotation.*;
-import com.example.server.dto.EnergyRecommendationRequest;
-import com.example.server.dto.EnergyRecommendationResponse;
+
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import java.util.Random;
-import com.example.server.service.PerplexityService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.CrossOrigin;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.example.server.service.PerplexityService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 @RestController
 @RequestMapping("/api")
 @CrossOrigin(origins = "*")
 public class EnergyRecommendationController {
     private static final Logger log = LoggerFactory.getLogger(EnergyRecommendationController.class);
-    private final Random random = new Random();
     private final PerplexityService perplexityService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -24,13 +29,6 @@ public class EnergyRecommendationController {
     public EnergyRecommendationController(PerplexityService perplexityService) {
         this.perplexityService = perplexityService;
     }
-
-    private static final String[] RECOMMENDATION_TEMPLATES = {
-        "Based on your location in %s, installing a %.2f kW %s system is an excellent choice for %s. This system will generate approximately %.2f kWh monthly, leading to savings of ₹%.2f per month. With a total investment of ₹%.2f, you'll see a return on investment in %.2f years while significantly reducing your carbon footprint.",
-        "The proposed %.2f kW %s system in %s is perfectly suited for your %s needs. You can expect monthly energy generation of %.2f kWh and save ₹%.2f monthly on your electricity bills. The system cost of ₹%.2f will be recovered in %.2f years through these substantial savings.",
-        "For your %s in %s, we recommend a %.2f kW %s system that offers exceptional value. With monthly generation of %.2f kWh and savings of ₹%.2f, this system represents a smart investment of ₹%.2f with a reasonable payback period of %.2f years.",
-        "Installing a %.2f kW %s system at your %s location in %s is a wise decision. The system will generate %.2f kWh monthly, resulting in monthly savings of ₹%.2f. The total investment of ₹%.2f will be recovered in %.2f years, making it an environmentally and financially sound choice."
-    };
 
     @PostMapping("/geo-data")
     public Object geoData(@RequestBody Object request) {
@@ -68,7 +66,11 @@ public class EnergyRecommendationController {
                 String jsonStr = response.substring(start, end);
                 log.info("Extracted JSON response: " + jsonStr);
                 JsonNode geoData = objectMapper.readTree(jsonStr);
-                return objectMapper.createObjectNode().set("geoData", geoData);
+                // Also include the raw analysis/response text so the frontend or LM Studio can show it
+                ObjectNode out = objectMapper.createObjectNode();
+                out.set("geoData", geoData);
+                out.put("analysis", response);
+                return out;
             } else {
                 log.error("Invalid JSON response: " + response);
                 throw new RuntimeException("Invalid JSON response from API");
@@ -84,24 +86,43 @@ public class EnergyRecommendationController {
     }
 
     @PostMapping("/energy-recommendation")
-    public EnergyRecommendationResponse energyRecommendation(@RequestBody EnergyRecommendationRequest req) {
-        String template = RECOMMENDATION_TEMPLATES[random.nextInt(RECOMMENDATION_TEMPLATES.length)];
-        
-        String recommendation = String.format(template,
-            req.getLocation(),
-            req.getSize(),
-            req.getSystemType(),
-            req.getUsageType(),
-            req.getGeneration(),
-            req.getSavings(),
-            req.getCost(),
-            req.getPayback());
+    public Object energyRecommendation(@RequestBody Object request) {
+        try {
+            // Build a precise prompt asking the LM to return a single JSON object matching the frontend shape
+            String prompt = "You are an expert energy systems analyst. Based on the provided geo-data and usage, return ONE JSON object with the following fields exactly: \n" +
+                "{\n" +
+                "  \"source\": \"solar|wind|hydro|hybrid|grid\",\n" +
+                "  \"efficiency\": <number>,\n" +
+                "  \"costSavings\": <number>,\n" +
+                "  \"roiYears\": <number>,\n" +
+                "  \"co2Reduction\": <number>,\n" +
+                "  \"initialCost\": <number>,\n" +
+                "  \"reasoning\": \"<string>\",\n" +
+                "  \"resourceScore\": <number>,\n" +
+                "  \"viableSources\": [ { \"source\": \"<source>\", \"viable\": <boolean>, \"score\": <number>, \"efficiency\": <number> } ]\n" +
+                "}\n\n" +
+                "Respond ONLY with valid JSON and nothing else also dont tell hybrid and all for household its practicllly imposssible for household to have evrything tell one upto mark thing so its perfect and realistic tell recommendation only in rupees. Use the following data for analysis:\n" +
+                objectMapper.writeValueAsString(request);
 
-        if (log.isDebugEnabled()) {
-            log.debug("/api/energy-recommendation response: {}", recommendation);
+            String lmResponse = perplexityService.generateContent(prompt);
+            log.info("LM recommendation raw response: " + lmResponse);
+
+            // Extract JSON
+            int s = lmResponse.indexOf('{');
+            int e = lmResponse.lastIndexOf('}') + 1;
+            if (s >= 0 && e > s) {
+                String json = lmResponse.substring(s, e);
+                JsonNode rec = objectMapper.readTree(json);
+                return rec;
+            } else {
+                throw new RuntimeException("LM did not return valid JSON recommendation");
+            }
+        } catch (Exception ex) {
+            log.error("Error generating energy recommendation", ex);
+            ObjectNode err = objectMapper.createObjectNode();
+            err.put("error", "Failed to generate recommendation: " + ex.getMessage());
+            return err;
         }
-
-        return new EnergyRecommendationResponse(recommendation);
     }
 
     @GetMapping("/health")
